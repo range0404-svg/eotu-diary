@@ -3,6 +3,7 @@
 // 권한은 drive.file: 이 앱이 만든 파일에만 접근하며, 드라이브의 다른 파일은 볼 수 없습니다.
 import { GOOGLE_CLIENT_ID } from './config.js';
 import * as S from './storage.js';
+import * as A from './android.js'; // 안드로이드 앱 안에서는 구글 로그인을 앱(안드로이드 방식)이 대신 함
 
 const GIS_SRC = 'https://accounts.google.com/gsi/client';
 const SCOPE = 'https://www.googleapis.com/auth/drive.file';
@@ -44,6 +45,7 @@ function loadGIS() {
 
 /** 미리 로그인 도구를 준비 (팝업은 버튼 클릭 순간에 바로 열려야 차단되지 않음) */
 export async function prepare() {
+  if (A.isApp) { if (isEnabled() && !token()) setStatus('needauth'); return; }
   if (!isConfigured() || tokenClient) return;
   try {
     await loadGIS();
@@ -71,7 +73,19 @@ export async function prepare() {
 }
 
 /** 구글 계정 연결 / 다시 연결 — 반드시 버튼 클릭 이벤트 안에서 호출 */
+/** 앱: 안드로이드 구글 로그인으로 토큰 받기 (interactive=false면 창 없이 조용히) */
+async function appAuth(interactive) {
+  const r = await A.googleAuth(interactive);
+  if (!r.token) {
+    if (interactive || r.error !== 'needauth') setStatus(isEnabled() ? 'needauth' : 'off', r.error === 'needauth' ? '' : r.error || '');
+    return false;
+  }
+  writeState({ enabled: true, token: r.token, exp: Date.now() + (Number(r.expiresIn) || 3300) * 1000 });
+  return true;
+}
+
 export function connect() {
+  if (A.isApp) return appAuth(true).then((ok) => { if (ok) syncNow(); return ok; });
   return new Promise((resolve) => {
     if (!isConfigured()) { setStatus('off', 'config.js에 GOOGLE_CLIENT_ID가 없습니다'); resolve(false); return; }
     if (!tokenClient) { prepare(); setStatus('error', '준비 중입니다. 잠시 후 다시 눌러 주세요'); resolve(false); return; }
@@ -158,6 +172,10 @@ export async function syncNow() {
 }
 /** 저장 후 잠시 모아서 올림 */
 export function schedulePush(delay = 4000) {
+  if (isEnabled() && !token() && A.isApp) { // 앱: 토큰(1시간)이 끝나면 창 없이 다시 받아 이어서 올림
+    appAuth(false).then((ok) => { if (ok) schedulePush(delay); else setStatus('needauth'); });
+    return;
+  }
   if (!isEnabled() || !token()) { if (isEnabled()) setStatus('needauth'); return; }
   clearTimeout(pushTimer);
   pushTimer = setTimeout(syncNow, delay);
@@ -166,6 +184,7 @@ export function schedulePush(delay = 4000) {
 export async function start() {
   if (!isConfigured() || !isEnabled()) { setStatus('off'); return; }
   prepare();
+  if (!token() && A.isApp) await appAuth(false);
   if (token()) await syncNow(); else setStatus('needauth');
 }
 

@@ -4,10 +4,11 @@ import { analyze, toHTML, escapeHTML } from './analyzer.js';
 import * as Q from './search.js';
 import { buildSamples, SAMPLE_PREFIX } from './samples.js';
 import * as GD from './gdrive.js';
+import * as A from './android.js';
 import { reviewTemplate, isReview, setStars, oneLiner, workTitle } from './templates.js';
 
 // ⚠ 업데이트할 때마다 APP_VERSION과 sw.js의 CACHE를 같은 값으로 올릴 것
-export const APP_VERSION = '2.3.1';
+export const APP_VERSION = '2.4.0';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -151,9 +152,9 @@ function renderList() {
     </li>`;
   }).join('');
 }
-const hasContent = (d) => !!(d.foreshadow.trim() || d.body.trim() || d.footnote.trim());
 function calcStreak() {
-  const days = new Set(S.liveDiaries().filter(hasContent).map((d) => d.date));
+  // 본문·주석을 쓴 날만 셈 (자동으로 넘어온 복선만 있는 날은 제외 — 앱 위젯과 같은 기준)
+  const days = new Set(S.liveDiaries().filter(A.isWritten).map((d) => d.date));
   let day = S.todayStr();
   if (!days.has(day)) day = S.addDays(day, -1);
   let n = 0;
@@ -909,10 +910,33 @@ function renderGdStatus(msg = '') {
   $('#btnGdSync').hidden = !on || g === 'needauth';
   $('#btnGdOff').hidden = !on;
 }
+// ---------- 📱 앱 알림 (안드로이드 앱 안에서만 보임) ----------
+function renderNotifPerm(state = A.notifPermission()) {
+  const ok = state === 'granted';
+  $('#notifPerm').textContent = ok ? '✅ 알림 권한 허용됨' : '⚠ 알림 권한이 꺼져 있어요 — 켜야 알림이 옵니다';
+  $('#btnNotifPerm').hidden = ok;
+}
+function renderAppNotif() {
+  $('#appNotifSec').hidden = !A.isApp;
+  if (!A.isApp) return;
+  const s = A.getSettings();
+  $('#remindOn').checked = !!s.remindOn;
+  $('#remindTime').value = s.remindTime || '21:00';
+  $('#todoOn').checked = !!s.todoOn;
+  renderNotifPerm();
+}
+function saveAppNotif() {
+  const t = $('#remindTime').value;
+  A.setSettings({ remindOn: $('#remindOn').checked, todoOn: $('#todoOn').checked, ...(t ? { remindTime: t } : {}) });
+  toast('📱 알림 설정을 저장했습니다', 1400);
+}
+A.onEvent((d) => { if (d.type === 'perm') renderNotifPerm(d.state); });
+
 function openSettings() {
   renderAppInfo();
   renderExceptionChips();
   renderGdStatus();
+  renderAppNotif();
   GD.prepare(); // [연결] 버튼을 누르기 전에 구글 로그인 도구를 미리 불러둠 (팝업 차단 방지)
   $('#habitsText').value = habitsToText(S.state.settings.habits);
   const cfg = S.cloudConfig();
@@ -1240,6 +1264,8 @@ function bind() {
     if (await GD.connect()) toast('☁ 구글 드라이브에 연결했습니다');
   });
   $('#btnGdSync').addEventListener('click', () => { S.flushAll(); GD.syncNow(); });
+  $('#btnNotifPerm').addEventListener('click', () => A.requestNotifPermission());
+  ['#remindOn', '#remindTime', '#todoOn'].forEach((s) => $(s).addEventListener('change', saveAppNotif));
   $('#btnGdOff').addEventListener('click', () => {
     if (!confirm('구글 드라이브 연결을 해제할까요?\n이 기기와 드라이브의 일기는 둘 다 그대로 남습니다.')) return;
     GD.disconnect();
@@ -1323,6 +1349,7 @@ function bind() {
 // 저장소 이벤트 (원격 동기화 반영)
 // =====================================================================
 S.onChange((type) => {
+  if (type === 'local' || type === 'remote') A.push(); // 앱 위젯·알람 갱신 (크롬에서는 무시됨)
   if (type === 'local') { GD.schedulePush(); return; }
   if (type === 'sync') { renderSync(); return; }
   if (type === 'remote-settings') { applyTheme(); renderMirror(); return; }
@@ -1367,6 +1394,19 @@ async function init() {
   if (res.mode === 'cloud' && !res.user) { showLock(true); return; }
   if (res.error) toast('클라우드 연결 실패 — 로컬 모드로 저장합니다', 2800);
   ensureToday();
+  A.push(0);
+}
+
+// ---------- 안드로이드 앱에서 부르는 함수 (위젯 탭 · 뒤로 가기 · 앱 내릴 때) ----------
+if (A.isApp) {
+  window.__eotuOpenToday = () => { if (ready) { closeAllModals(); ensureToday(); } };
+  window.__eotuFlush = () => { S.flushAll(); A.push(0); };
+  window.__eotuBack = () => {
+    if (!el.popover.hidden) { closePopover(); return true; }
+    if (anyModalOpen()) { closeAllModals(); return true; }
+    if (document.body.classList.contains('side-open')) { document.body.classList.remove('side-open'); return true; }
+    return false;
+  };
 }
 
 // ---------- PWA: 설치 버튼 · 업데이트 ----------
