@@ -459,6 +459,10 @@ html[data-theme="dark"] .mirror span[data-m]:hover { filter: brightness(1.25); }
 .set-sec h4 { margin: 0; font-size: 14px; }
 .set-sec textarea { width: 100%; font-family: ui-monospace, Consolas, monospace; font-size: 13px; resize: vertical; }
 .set-sec input { width: 100%; }
+/* 📱 앱 알림 (안드로이드 앱에서만 보임) */
+.set-sec .notif-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; margin: 8px 0; font-size: 14px; }
+.set-sec .notif-row input[type="checkbox"] { width: auto; margin: 0; }
+.set-sec .notif-row input[type="time"] { width: auto; padding: 4px 8px; }
 
 /* ---------- 잠금 화면 ---------- */
 .lock { position: fixed; inset: 0; z-index: 200; background: var(--bg); display: grid; place-items: center; padding: 16px; }
